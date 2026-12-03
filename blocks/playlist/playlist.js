@@ -1,20 +1,26 @@
 import { loadStyle } from '../../scripts/ak.js';
-import { findAdobeVideoUrl, openAdobeVideoModal } from '../adobe-video/adobe-video.js';
+import {
+  createThumbnailImage,
+  findAdobeVideoUrl,
+  getAdobeVideoThumbnail,
+  openAdobeVideoModal,
+} from '../adobe-video/adobe-video.js';
 // Vidyard links (legacy, until the sheet only has Adobe links)
 import { getVidyardUuid, openVideoModal as openVidyardModal } from '../video/video.js';
 
 /**
  * Gets the poster image URL for a video: the sheet's poster column (poster, image or
- * thumbnail), else the Vidyard thumbnail. Adobe videos have no public thumbnail URL.
+ * thumbnail), else the Adobe video's own thumbnail, else the Vidyard thumbnail.
  * @param {Object} video - Video data object
- * @returns {string} The poster URL, or '' if there is none
+ * @returns {Promise<string>} The poster URL, or '' if there is none
  */
-function getPosterUrl(video) {
+async function getPosterUrl(video) {
   const poster = (video.poster || video.image || video.thumbnail || '').trim();
   if (poster) return poster;
-  if (findAdobeVideoUrl(video.url)) return '';
-  const videoId = getVidyardUuid(video.url || '') || '';
-  return `https://play.vidyard.com/${videoId}.jpg`;
+  const adobeUrl = findAdobeVideoUrl(video.url);
+  if (adobeUrl) return (await getAdobeVideoThumbnail(adobeUrl)) || '';
+  const videoId = getVidyardUuid(video.url || '');
+  return videoId ? `https://play.vidyard.com/${videoId}.jpg` : '';
 }
 
 /**
@@ -59,21 +65,15 @@ function createVideoCard(video) {
   const thumbnail = document.createElement('div');
   thumbnail.className = 'video-thumbnail';
 
-  // Create thumbnail image (Adobe videos without a poster show the dark placeholder)
-  const posterUrl = getPosterUrl(video);
-  if (posterUrl) {
-    const img = document.createElement('img');
-    img.src = posterUrl;
-    img.alt = video.title;
-    img.loading = 'lazy';
-    thumbnail.appendChild(img);
-  }
-
   // Create play icon overlay
   const playIcon = document.createElement('div');
   playIcon.className = 'video-play-icon';
-
   thumbnail.appendChild(playIcon);
+
+  // Create thumbnail image (shows the dark placeholder if no thumbnail is found)
+  getPosterUrl(video).then((posterUrl) => {
+    if (posterUrl) thumbnail.prepend(createThumbnailImage(posterUrl, video.title));
+  });
 
   // Create title
   const title = document.createElement('div');
@@ -101,7 +101,13 @@ async function fetchVideoData() {
     if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`);
 
     const json = await response.json();
-    return json.data || [];
+    // authored sheet values may carry stray spaces (e.g. " https://...")
+    return (json.data || []).map((video) => ({
+      ...video,
+      title: video.title?.trim() || '',
+      url: video.url?.trim() || '',
+      category: video.category?.trim() || '',
+    }));
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Error fetching video data:', error);

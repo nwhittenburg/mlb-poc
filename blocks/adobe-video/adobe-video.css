@@ -9,13 +9,18 @@
 }
 
 @media (min-width: 900px) {
-  .adobe-video .video-grid.video-grid-multi:not(.contained) {
+  .adobe-video .video-grid.video-grid-multi {
     grid-template-columns: repeat(2, 1fr);
   }
 
+  /* Contained: a single centered video at a fixed width (320px tall at 16:9) */
   .adobe-video.contained .video-grid.video-grid-multi {
     grid-template-columns: 1fr;
     justify-items: center;
+  }
+
+  .adobe-video.contained .video-grid.video-grid-multi .video-item {
+    width: min(100%, 569px);
   }
 }
 
@@ -37,27 +42,16 @@
   cursor: pointer;
 }
 
-.adobe-video .video-container img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-@media (min-width: 900px) {
-  .adobe-video .video-container img {
-    max-height: 320px;
-  }
-}
-
-/* No poster image: keep a 16:9 placeholder so the play button has room */
-.adobe-video .video-container.no-poster {
+/* Poster buttons keep a 16:9 shape with or without an image */
+.adobe-video button.video-container {
   aspect-ratio: 16 / 9;
 }
 
-@media (min-width: 900px) {
-  .adobe-video .video-grid-multi .video-container.no-poster {
-    max-height: 320px;
-  }
+.adobe-video .video-container img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* Inline player (iframe) */

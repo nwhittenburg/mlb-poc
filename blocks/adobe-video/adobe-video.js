@@ -1,35 +1,50 @@
 import { trackVideoComplete, trackVideoStart } from '../../scripts/analytics.js';
+import {
+  ADOBE_TV_HOST,
+  ADOBE_TV_ORIGIN,
+  findAdobeVideoLinkUrl,
+  findAdobeVideoUrl,
+  getAdobeVideoId,
+} from '../../scripts/utils/adobe-video.js';
 
-const ADOBE_TV_ORIGIN = 'https://video.tv.adobe.com';
-const ADOBE_TV_HOST = 'video.tv.adobe.com';
-const ADOBE_URL_PATTERN = /https?:\/\/video\.tv\.adobe\.com\/v\/\d+[^\s&<>"]*/;
+export { findAdobeVideoUrl, getAdobeVideoId };
+
+const thumbnailCache = new Map();
 
 /**
- * Extracts the video ID from an Adobe video URL
- * e.g. https://video.tv.adobe.com/v/3495665/?pls=1 -> 3495665
+ * Gets the thumbnail image URL of an Adobe video from the oEmbed endpoint.
+ * Results are cached for the page visit.
+ * The endpoint only answers on domains approved for the video account.
  * @param {string} url - The Adobe video URL
- * @returns {string|null} The video ID
+ * @returns {Promise<string|null>} The thumbnail URL, or null if unavailable
  */
-export function getAdobeVideoId(url) {
-  const match = url?.match(/video\.tv\.adobe\.com\/v\/(\d+)/);
-  return match ? match[1] : null;
+export function getAdobeVideoThumbnail(url) {
+  const id = getAdobeVideoId(url);
+  if (!id) return Promise.resolve(null);
+  if (!thumbnailCache.has(id)) {
+    const videoUrl = encodeURIComponent(`${ADOBE_TV_ORIGIN}/v/${id}/`);
+    const request = fetch(`${ADOBE_TV_ORIGIN}/oembed?url=${videoUrl}&format=json`)
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => data?.thumbnail_url || null)
+      .catch(() => null);
+    thumbnailCache.set(id, request);
+  }
+  return thumbnailCache.get(id);
 }
 
 /**
- * Finds an Adobe video URL in a string, also inside wrapped/encoded links
- * (e.g. Outlook safelinks copied from an email).
- * @param {string} text - An href or text
- * @returns {string|null} The Adobe video URL, including its query params
+ * Creates a lazily loaded thumbnail image
+ * @param {string} src - The image URL
+ * @param {string} alt - The alt text
+ * @returns {HTMLImageElement}
  */
-export function findAdobeVideoUrl(text) {
-  if (!text) return null;
-  let decoded = text;
-  try {
-    decoded = decodeURIComponent(text);
-  } catch (e) {
-    // keep the raw value
-  }
-  return decoded.match(ADOBE_URL_PATTERN)?.[0] || null;
+export function createThumbnailImage(src, alt) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  return img;
 }
 
 /**
@@ -207,26 +222,31 @@ export function openAdobeVideoModal(videoUrl, title, { startAt = 0 } = {}) {
 }
 
 /**
- * Creates the poster button (image + play icon)
+ * Creates the poster button (image + play icon).
+ * Uses the authored image if there is one, otherwise the video's own thumbnail.
+ * @param {string} videoUrl - The Adobe video URL
  * @param {Element} posterImage - Optional authored picture element
  * @param {string} videoTitle - The video title
  * @returns {HTMLButtonElement}
  */
-function createPosterButton(posterImage, videoTitle) {
+function createPosterButton(videoUrl, posterImage, videoTitle) {
   const btn = document.createElement('button');
   btn.className = 'video-container';
   btn.type = 'button';
   btn.setAttribute('aria-label', `Play video: ${videoTitle || 'Video'}`);
+  const alt = videoTitle || 'Video player';
 
   const posterUrl = posterImage?.querySelector('img')?.src;
   if (posterUrl) {
-    const img = document.createElement('img');
-    img.src = posterUrl;
-    img.alt = videoTitle || 'Video player';
-    img.loading = 'lazy';
-    btn.appendChild(img);
+    btn.appendChild(createThumbnailImage(posterUrl, alt));
   } else {
+    // keep the dark placeholder until (or unless) the thumbnail is found
     btn.classList.add('no-poster');
+    getAdobeVideoThumbnail(videoUrl).then((thumbnailUrl) => {
+      if (!thumbnailUrl) return;
+      btn.prepend(createThumbnailImage(thumbnailUrl, alt));
+      btn.classList.remove('no-poster');
+    });
   }
 
   const playIcon = document.createElement('div');
@@ -260,7 +280,7 @@ function createModalVideoItem(videoUrl, posterImage, videoTitle) {
   const videoItem = document.createElement('div');
   videoItem.className = 'video-item';
 
-  const btn = createPosterButton(posterImage, videoTitle);
+  const btn = createPosterButton(videoUrl, posterImage, videoTitle);
   btn.addEventListener('click', () => openAdobeVideoModal(videoUrl, videoTitle));
   videoItem.appendChild(btn);
 
@@ -292,7 +312,7 @@ function createInlineVideoItem(videoUrl, posterImage, videoTitle) {
   };
 
   if (posterImage?.querySelector('img')) {
-    const btn = createPosterButton(posterImage, videoTitle);
+    const btn = createPosterButton(videoUrl, posterImage, videoTitle);
     btn.addEventListener('click', () => {
       const container = document.createElement('div');
       container.className = 'video-container';
@@ -328,7 +348,7 @@ function parseVideoRow(row) {
   // links pasted from email may be wrapped (e.g. Outlook safelinks), so check the
   // decoded href and the link text, then the plain text, for the real video URL
   const videoUrl = [...row.querySelectorAll('a')]
-    .map((a) => findAdobeVideoUrl(a.href) || findAdobeVideoUrl(a.textContent))
+    .map((a) => findAdobeVideoLinkUrl(a))
     .find(Boolean) || findAdobeVideoUrl(row.textContent);
   const picture = row.querySelector('picture');
 
@@ -391,8 +411,9 @@ async function openVideoFromParam(v, searchParams) {
 }
 
 /**
- * Video deep links: opens the video of a ?v= page URL on load, and of same-page
- * ?v= links when clicked (e.g. /get-help?v=3495665&second=35)
+ * Video links: opens the video of a ?v= page URL on load, and in a modal when clicked:
+ * - same-page ?v= links (e.g. /get-help?v=3495665&second=35)
+ * - links straight to an Adobe video, also when wrapped by email safelinks
  */
 export function initVideoDeepLinks() {
   const pageSearchParams = new URLSearchParams(window.location.search);
@@ -400,6 +421,18 @@ export function initVideoDeepLinks() {
   if (pageVideoId) openVideoFromParam(pageVideoId, pageSearchParams);
 
   document.addEventListener('click', (e) => {
+    // let ctrl/cmd/shift/middle clicks open the link as usual
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const link = e.target.closest('a[href]');
+    const adobeVideoUrl = link && findAdobeVideoLinkUrl(link);
+    if (adobeVideoUrl) {
+      e.preventDefault();
+      import('../../scripts/ak.js')
+        .then(({ loadStyle }) => loadStyle('/blocks/adobe-video/adobe-video.css'))
+        .then(() => openAdobeVideoModal(adobeVideoUrl, link.textContent.trim()));
+      return;
+    }
+
     const a = e.target.closest('a[href*="v="]');
     if (!a) return;
     const url = new URL(a.href, window.location.origin);

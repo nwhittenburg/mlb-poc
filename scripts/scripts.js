@@ -8,11 +8,11 @@ const hostnames = ['aep-docs.mlb.com'];
 
 const locales = { '': { lang: 'en' } };
 
-// Widget patterns to look for (video block handles YouTube, Vidyard, and Adobe video)
+// Widget patterns to look for. Inline Adobe video links (video.tv.adobe.com)
+// are not widgets: they open the adobe-video modal via the click handler in lazy.js
 const widgets = [
   { fragment: '/fragments/' },
   { video: 'vidyard.com' },
-  { video: 'video.tv.adobe.com' },
   { video: 'https://www.youtube' },
 ];
 
