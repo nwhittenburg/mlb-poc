@@ -1,13 +1,27 @@
-import { getVidyardUuid, openVideoModal as openVidyardModal } from '../video/video.js';
+import { loadStyle } from '../../scripts/ak.js';
 import {
   createThumbnailImage,
-  getAdobeVideoId,
+  findAdobeVideoUrl,
   getAdobeVideoThumbnail,
   openAdobeVideoModal,
 } from '../adobe-video/adobe-video.js';
-import { loadStyle } from '../../scripts/ak.js';
+// Vidyard links (legacy, until the sheet only has Adobe links)
+import { getVidyardUuid, openVideoModal as openVidyardModal } from '../video/video.js';
 
-const ADOBE_VIDEO_CSS = '/blocks/adobe-video/adobe-video.css';
+/**
+ * Gets the poster image URL for a video: the sheet's poster column (poster, image or
+ * thumbnail), else the Adobe video's own thumbnail, else the Vidyard thumbnail.
+ * @param {Object} video - Video data object
+ * @returns {Promise<string>} The poster URL, or '' if there is none
+ */
+async function getPosterUrl(video) {
+  const poster = (video.poster || video.image || video.thumbnail || '').trim();
+  if (poster) return poster;
+  const adobeUrl = findAdobeVideoUrl(video.url);
+  if (adobeUrl) return (await getAdobeVideoThumbnail(adobeUrl)) || '';
+  const videoId = getVidyardUuid(video.url || '');
+  return videoId ? `https://play.vidyard.com/${videoId}.jpg` : '';
+}
 
 /**
  * Convert text to class name format
@@ -22,15 +36,18 @@ function toClassName(text) {
 }
 
 /**
- * Create and show video modal
+ * Create and show video modal: Adobe links play in the Adobe Video block's modal,
+ * Vidyard links in the legacy Vidyard modal
  * @param {Object} video - Video data object with url and title
  */
-function openVideoModal(video) {
-  if (getAdobeVideoId(video.url)) {
-    loadStyle(ADOBE_VIDEO_CSS).then(() => openAdobeVideoModal(video.url, video.title));
-  } else {
-    openVidyardModal(getVidyardUuid(video.url), video.title);
+async function openVideoModal(video) {
+  const adobeUrl = findAdobeVideoUrl(video.url);
+  if (adobeUrl) {
+    await loadStyle('/blocks/adobe-video/adobe-video.css');
+    openAdobeVideoModal(adobeUrl, video.title);
+    return;
   }
+  openVidyardModal(getVidyardUuid(video.url || ''), video.title);
 }
 
 /**
@@ -53,17 +70,10 @@ function createVideoCard(video) {
   playIcon.className = 'video-play-icon';
   thumbnail.appendChild(playIcon);
 
-  // Create thumbnail image (Adobe TV thumbnails are looked up, Vidyard ones are derived)
-  if (getAdobeVideoId(video.url)) {
-    getAdobeVideoThumbnail(video.url).then((thumbnailUrl) => {
-      if (thumbnailUrl) thumbnail.prepend(createThumbnailImage(thumbnailUrl, video.title));
-    });
-  } else {
-    const videoId = getVidyardUuid(video.url);
-    if (videoId) {
-      thumbnail.prepend(createThumbnailImage(`https://play.vidyard.com/${videoId}.jpg`, video.title));
-    }
-  }
+  // Create thumbnail image (shows the dark placeholder if no thumbnail is found)
+  getPosterUrl(video).then((posterUrl) => {
+    if (posterUrl) thumbnail.prepend(createThumbnailImage(posterUrl, video.title));
+  });
 
   // Create title
   const title = document.createElement('div');
@@ -131,9 +141,6 @@ export default async function decorate(block) {
     block.textContent = 'No videos found';
     return;
   }
-
-  // the Adobe video modal is styled by the adobe-video block
-  if (allVideos.some((video) => getAdobeVideoId(video.url))) loadStyle(ADOBE_VIDEO_CSS);
 
   // Build tablist
   const tablist = document.createElement('div');

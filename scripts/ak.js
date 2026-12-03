@@ -1,4 +1,4 @@
-import { findAdobeVideoUrl } from './utils/adobe-video.js';
+import { findAdobeVideoLinkUrl } from './utils/adobe-video.js';
 
 const log = async (ex, el) => (await import('./utils/error.js')).default(ex, el);
 
@@ -248,7 +248,7 @@ function decorateLinks(el) {
     const decorated = decorateLink(config, a);
     if (decorated) acc.push(decorated);
     // Adobe TV video links open in a modal (see lazy.js), not in a new tab
-    if (isExternalLink(a) && !findAdobeVideoUrl(a)) decorateExternalLink(a);
+    if (isExternalLink(a) && !findAdobeVideoLinkUrl(a)) decorateExternalLink(a);
     return acc;
   }, []);
 }
