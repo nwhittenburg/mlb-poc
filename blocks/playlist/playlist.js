@@ -1,4 +1,13 @@
-import { getVidyardUuid, openVideoModal as openVideoModalBase } from '../video/video.js';
+import { getVidyardUuid, openVideoModal as openVidyardModal } from '../video/video.js';
+import {
+  createThumbnailImage,
+  getAdobeVideoId,
+  getAdobeVideoThumbnail,
+  openAdobeVideoModal,
+} from '../adobe-video/adobe-video.js';
+import { loadStyle } from '../../scripts/ak.js';
+
+const ADOBE_VIDEO_CSS = '/blocks/adobe-video/adobe-video.css';
 
 /**
  * Convert text to class name format
@@ -17,7 +26,11 @@ function toClassName(text) {
  * @param {Object} video - Video data object with url and title
  */
 function openVideoModal(video) {
-  openVideoModalBase(getVidyardUuid(video.url), video.title);
+  if (getAdobeVideoId(video.url)) {
+    loadStyle(ADOBE_VIDEO_CSS).then(() => openAdobeVideoModal(video.url, video.title));
+  } else {
+    openVidyardModal(getVidyardUuid(video.url), video.title);
+  }
 }
 
 /**
@@ -31,24 +44,26 @@ function createVideoCard(video) {
   card.setAttribute('type', 'button');
   card.setAttribute('aria-label', `Play video: ${video.title}`);
 
-  const videoId = getVidyardUuid(video.url) || '';
-
   // Create thumbnail container
   const thumbnail = document.createElement('div');
   thumbnail.className = 'video-thumbnail';
 
-  // Create thumbnail image
-  const img = document.createElement('img');
-  img.src = `https://play.vidyard.com/${videoId}.jpg`;
-  img.alt = video.title;
-  img.loading = 'lazy';
-
   // Create play icon overlay
   const playIcon = document.createElement('div');
   playIcon.className = 'video-play-icon';
-
-  thumbnail.appendChild(img);
   thumbnail.appendChild(playIcon);
+
+  // Create thumbnail image (Adobe TV thumbnails are looked up, Vidyard ones are derived)
+  if (getAdobeVideoId(video.url)) {
+    getAdobeVideoThumbnail(video.url).then((thumbnailUrl) => {
+      if (thumbnailUrl) thumbnail.prepend(createThumbnailImage(thumbnailUrl, video.title));
+    });
+  } else {
+    const videoId = getVidyardUuid(video.url);
+    if (videoId) {
+      thumbnail.prepend(createThumbnailImage(`https://play.vidyard.com/${videoId}.jpg`, video.title));
+    }
+  }
 
   // Create title
   const title = document.createElement('div');
@@ -76,7 +91,13 @@ async function fetchVideoData() {
     if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`);
 
     const json = await response.json();
-    return json.data || [];
+    // authored sheet values may carry stray spaces (e.g. " https://...")
+    return (json.data || []).map((video) => ({
+      ...video,
+      title: video.title?.trim() || '',
+      url: video.url?.trim() || '',
+      category: video.category?.trim() || '',
+    }));
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Error fetching video data:', error);
@@ -110,6 +131,9 @@ export default async function decorate(block) {
     block.textContent = 'No videos found';
     return;
   }
+
+  // the Adobe video modal is styled by the adobe-video block
+  if (allVideos.some((video) => getAdobeVideoId(video.url))) loadStyle(ADOBE_VIDEO_CSS);
 
   // Build tablist
   const tablist = document.createElement('div');

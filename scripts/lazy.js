@@ -1,3 +1,5 @@
+import { findAdobeVideoUrl } from './utils/adobe-video.js';
+
 (function loadLazy() {
   import('./utils/fonts.js').then(({ default: loadFonts }) => loadFonts());
   import('./utils/lazyhash.js');
@@ -15,7 +17,21 @@
     return videoParams;
   };
 
+  const openAdobeVideo = (videoUrl, title = '') => {
+    Promise.all([
+      import('../blocks/adobe-video/adobe-video.js'),
+      import('./ak.js'),
+    ]).then(([{ openAdobeVideoModal }, { loadStyle }]) => {
+      loadStyle('/blocks/adobe-video/adobe-video.css').then(() => openAdobeVideoModal(videoUrl, title));
+    });
+  };
+
+  // ?v=<number> is an Adobe TV video ID, any other value is a Vidyard UUID
   const openVideoFromParam = (videoId, fullSearchParams) => {
+    if (/^\d+$/.test(videoId)) {
+      openAdobeVideo(`https://video.tv.adobe.com/v/${videoId}/`);
+      return;
+    }
     const videoParams = buildVideoParams(fullSearchParams);
     Promise.all([
       import('../blocks/video/video.js'),
@@ -30,8 +46,20 @@
   if (pageVideoId) openVideoFromParam(pageVideoId, pageSearchParams);
 
   document.addEventListener('click', (e) => {
-    const a = e.target.closest('a[href*="v="]');
+    // let ctrl/cmd/shift/middle clicks open the link as usual
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const a = e.target.closest('a[href]');
     if (!a) return;
+
+    // links straight to an Adobe TV video (possibly wrapped by email safelinks)
+    const adobeVideoUrl = findAdobeVideoUrl(a);
+    if (adobeVideoUrl) {
+      e.preventDefault();
+      openAdobeVideo(adobeVideoUrl, a.textContent.trim());
+      return;
+    }
+
+    if (!a.href.includes('v=')) return;
     const url = new URL(a.href, window.location.origin);
     if (url.origin !== window.location.origin || url.pathname !== window.location.pathname) return;
     const v = url.searchParams.get('v');

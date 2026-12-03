@@ -1,17 +1,49 @@
 import { trackVideoComplete, trackVideoStart } from '../../scripts/analytics.js';
+import {
+  ADOBE_TV_HOST,
+  ADOBE_TV_ORIGIN,
+  findAdobeVideoUrl,
+  getAdobeVideoId,
+} from '../../scripts/utils/adobe-video.js';
 
-const ADOBE_TV_ORIGIN = 'https://video.tv.adobe.com';
-const ADOBE_TV_HOST = 'video.tv.adobe.com';
+export { getAdobeVideoId };
+
+const thumbnailCache = new Map();
 
 /**
- * Extracts the video ID from an Adobe TV (Media Publishing Cloud) URL
- * e.g. https://video.tv.adobe.com/v/3495665/?pls=1 -> 3495665
+ * Gets the thumbnail image URL of an Adobe TV video from the oEmbed endpoint.
+ * Results are cached for the page visit.
+ * The endpoint only answers on domains approved for the video account.
  * @param {string} url - The Adobe TV URL
- * @returns {string|null} The video ID
+ * @returns {Promise<string|null>} The thumbnail URL, or null if unavailable
  */
-export function getAdobeVideoId(url) {
-  const match = url?.match(/video\.tv\.adobe\.com\/v\/(\d+)/);
-  return match ? match[1] : null;
+export function getAdobeVideoThumbnail(url) {
+  const id = getAdobeVideoId(url);
+  if (!id) return Promise.resolve(null);
+  if (!thumbnailCache.has(id)) {
+    const videoUrl = encodeURIComponent(`${ADOBE_TV_ORIGIN}/v/${id}/`);
+    const request = fetch(`${ADOBE_TV_ORIGIN}/oembed?url=${videoUrl}&format=json`)
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => data?.thumbnail_url || null)
+      .catch(() => null);
+    thumbnailCache.set(id, request);
+  }
+  return thumbnailCache.get(id);
+}
+
+/**
+ * Creates a lazily loaded thumbnail image
+ * @param {string} src - The image URL
+ * @param {string} alt - The alt text
+ * @returns {HTMLImageElement}
+ */
+export function createThumbnailImage(src, alt) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = alt;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  return img;
 }
 
 /**
@@ -171,26 +203,31 @@ export function openAdobeVideoModal(videoUrl, title) {
 }
 
 /**
- * Creates the poster button (image + play icon)
+ * Creates the poster button (image + play icon).
+ * Uses the authored image if there is one, otherwise the video's own thumbnail.
+ * @param {string} videoUrl - The Adobe TV video URL
  * @param {Element} posterImage - Optional authored picture element
  * @param {string} videoTitle - The video title
  * @returns {HTMLButtonElement}
  */
-function createPosterButton(posterImage, videoTitle) {
+function createPosterButton(videoUrl, posterImage, videoTitle) {
   const btn = document.createElement('button');
   btn.className = 'video-container';
   btn.type = 'button';
   btn.setAttribute('aria-label', `Play video: ${videoTitle || 'Video'}`);
+  const alt = videoTitle || 'Video player';
 
   const posterUrl = posterImage?.querySelector('img')?.src;
   if (posterUrl) {
-    const img = document.createElement('img');
-    img.src = posterUrl;
-    img.alt = videoTitle || 'Video player';
-    img.loading = 'lazy';
-    btn.appendChild(img);
+    btn.appendChild(createThumbnailImage(posterUrl, alt));
   } else {
+    // keep the dark placeholder until (or unless) the thumbnail is found
     btn.classList.add('no-poster');
+    getAdobeVideoThumbnail(videoUrl).then((thumbnailUrl) => {
+      if (!thumbnailUrl) return;
+      btn.prepend(createThumbnailImage(thumbnailUrl, alt));
+      btn.classList.remove('no-poster');
+    });
   }
 
   const playIcon = document.createElement('div');
@@ -224,7 +261,7 @@ function createModalVideoItem(videoUrl, posterImage, videoTitle) {
   const videoItem = document.createElement('div');
   videoItem.className = 'video-item';
 
-  const btn = createPosterButton(posterImage, videoTitle);
+  const btn = createPosterButton(videoUrl, posterImage, videoTitle);
   btn.addEventListener('click', () => openAdobeVideoModal(videoUrl, videoTitle));
   videoItem.appendChild(btn);
 
@@ -256,7 +293,7 @@ function createInlineVideoItem(videoUrl, posterImage, videoTitle) {
   };
 
   if (posterImage?.querySelector('img')) {
-    const btn = createPosterButton(posterImage, videoTitle);
+    const btn = createPosterButton(videoUrl, posterImage, videoTitle);
     btn.addEventListener('click', () => {
       const container = document.createElement('div');
       container.className = 'video-container';
@@ -289,22 +326,10 @@ function createInlineVideoItem(videoUrl, posterImage, videoTitle) {
  * Returns { videoUrl, posterImage, title }
  */
 function parseVideoRow(row) {
-  let videoUrl;
-  [...row.querySelectorAll('a')].some((a) => {
-    // links pasted from email may be wrapped (e.g. Outlook safelinks), so also
-    // check the decoded href and the link text for the real video URL
-    let decoded = a.href;
-    try {
-      decoded = decodeURIComponent(a.href);
-    } catch (e) {
-      // keep the raw href
-    }
-    const found = [decoded, a.textContent]
-      .map((candidate) => candidate.match(/https?:\/\/video\.tv\.adobe\.com\/v\/\d+[^\s&<"]*/)?.[0])
-      .find(Boolean);
-    if (found) videoUrl = found;
-    return !!found;
-  });
+  // links pasted from email may be wrapped (e.g. Outlook safelinks)
+  let videoUrl = [...row.querySelectorAll('a')]
+    .map((a) => findAdobeVideoUrl(a))
+    .find(Boolean);
   if (!videoUrl) {
     const [url] = row.textContent.match(/https?:\/\/video\.tv\.adobe\.com\/v\/\d+[^\s<]*/) || [];
     if (url) videoUrl = url;
